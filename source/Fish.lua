@@ -1170,7 +1170,7 @@ task.spawn(function()
 		last = hp
 	end
 end)
--- a quiet server: 1 to 4 players
+-- a quiet server: the emptiest of those with 1 to 5 players
 local hopAt = 0
 local function hop(why)
 	if os.clock() < hopAt then return false end
@@ -1189,7 +1189,9 @@ local function hop(why)
 	end
 	if #list == 0 then list = far end
 	if #list == 0 then T("no quiet server found") return false end
-	local x = list[math.random(1, #list)]
+	-- the emptiest ones first; one of the best three, so that several characters leaving at once do not all land on the same server
+	table.sort(list, function(a, b) return a.players < b.players end)
+	local x = list[math.random(1, math.min(3, #list))]
 	T(("leaving: %s - to %s with %d players"):format(why, tostring(x.name), x.players))
 	pcall(function()
 		local f = "LinkStart/hits_" .. lp.UserId .. ".txt"

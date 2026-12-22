@@ -305,6 +305,7 @@ function G.doorWait()
 				task.wait(m.inFight() and 1 or 5)
 			end
 			c.AutoFarm = false
+			if G.innerRoad then G.innerRoad() end
 			if not travel("boss door", DOOR, 5, 240) then G.doorTries = (G.doorTries or 0) + 1 if G.doorTries > 3 then G.doorResult = "no way to the door" break end end
 			before = W.inside
 		end
@@ -515,7 +516,9 @@ G.backToTown = backToTown
 -- same spot, and the town button has a pause of 20 minutes, so one character stood there for half an hour (2026-12-22).  Down in short legs,
 -- each inside the loaded land; every leg was walked for real.
 local WAYS = {
-	{ Vector3.new(-301, 124, -2031), Vector3.new(-374, 135, -1908), Vector3.new(-379, 119, -1863), Vector3.new(-414, 59, -1759), Vector3.new(-484, 46, -1623) },
+	{ Vector3.new(-301, 124, -2031), Vector3.new(-374, 135, -1908), Vector3.new(-379, 119, -1863), Vector3.new(-414, 59, -1759), Vector3.new(-484, 46, -1623),
+		-- and on to the front of the labyrinth: from the wolves the planner went straight up the hill again (2026-12-22 16:20)
+		Vector3.new(-366, 20, -1557), Vector3.new(-339, 20, -1371), Vector3.new(-254, 20, -1476), Vector3.new(-183, 20, -1517), Vector3.new(-31, 46, -1517) },
 	{ Vector3.new(318, 52, -2017), Vector3.new(352, 52, -1869), Vector3.new(333, 50, -1801) },
 }
 function G.offTheHill()
@@ -533,11 +536,37 @@ function G.offTheHill()
 	for i = math.min(from + (best < 25 and 1 or 0), #way), #way do
 		local ok = false
 		for _ = 1, 3 do
-			ok = travel("down the hill", way[i], 12, 25)
+			local p = way[i]
+			local rp = RaycastParams.new()
+			rp.FilterDescendantsInstances = { lp.Character }
+			local f = workspace:Raycast(p + Vector3.new(0, 60, 0), Vector3.new(0, -200, 0), rp)
+			ok = travel("down the hill", f and f.Position + Vector3.new(0, 3, 0) or p, 12, 25)
 			if ok then break end
 			task.wait(2) -- the land ahead is still loading
 		end
 		if not ok then return false end
+	end
+	return true
+end
+
+-- The road inside the labyrinth, from its mouth to the boss door: the game's own path (645 studs), read at the door on 2026-12-22 16:29.
+-- Without it the planner, which cannot see the far end yet, took legs of 250 studs out of the hall and up the hill behind it.
+local INNER = {
+	Vector3.new(9, 50, -1558), Vector3.new(10, 50, -1612), Vector3.new(18, 50, -1672), Vector3.new(47, 50, -1723), Vector3.new(65, 50, -1783),
+	Vector3.new(69, 50, -1841), Vector3.new(60, 50, -1896), Vector3.new(69, 50, -1955), Vector3.new(67, 50, -2012), Vector3.new(43, 50, -2063),
+	Vector3.new(17, 50, -2117),
+}
+function G.innerRoad()
+	local r = root()
+	if not r or r.Position.Y > 75 then return false end -- up on the hill: offTheHill() first
+	local from, best = 1, math.huge
+	for i, p in ipairs(INNER) do
+		local d = (p - r.Position).Magnitude
+		if d < best then from, best = i, d end
+	end
+	if r.Position.Z > -1540 or best > 90 then from = 1 end
+	for i = from, #INNER do
+		if not travel("labyrinth road", INNER[i], 10, i == 1 and 240 or 45) then return false end
 	end
 	return true
 end
