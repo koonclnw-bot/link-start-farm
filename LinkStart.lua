@@ -8,7 +8,7 @@ local SELL_TROUT  = true    -- true = ลงขาย River Trout ในตล�
 local AUTO_NEW    = true    -- true = บัญชีใหม่: สร้างตัวละครและเริ่มฟาร์มเอง / a brand-new account gets a character and starts by itself
 -- ─────────────────────────────────────────────────────────────────────────────────────
 
-local VERSION = "b5e2e81cc7"
+local VERSION = "1f487b62d5"
 local DIR = "LinkStart/"
 local FILES = {}
 
@@ -27900,6 +27900,8 @@ local function bossPhase()
 	local m, c = M(), C()
 	-- a loss that cost no life (3 left) is only some Col: try again, but not without money for potions; a lost life waits for a person
 	local tries, lives = notes.bossTries or 0, tonumber(lp:GetAttribute("Lives")) or 0
+	-- the potions of this try can be used up without a try (thrown out of a room, fights on the way): shop again instead of going in with none
+	if tries >= 1 and notes.stockedTry == tries and potions() < 2 and os.time() - (notes.stockedAt or 0) > 600 then note("stockedTry", -1) end
 	if tries >= 1 and tries < 5 and lives >= 3 then
 		if (tonumber(lp:GetAttribute("Col")) or 0) < 1200 and potions() < 5 and notes.stockedTry ~= tries then
 			G.nextBoss = os.clock() + 120 -- the farm goes on meanwhile
