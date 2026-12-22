@@ -297,6 +297,14 @@ function G.doorWait()
 		if not r then G.doorResult = "died at the door" break end
 		if (r.Position - DOOR).Magnitude > 40 then
 			restore()
+			-- hurt: the walk is given up below half health, and four of those looked like "no way to the door" (2026-12-22 16:09)
+			local hr, t2 = lp.Character:FindFirstChildOfClass("Humanoid"), os.clock()
+			while running and G.on and hr and hr.Parent and hr.Health > 0 and hr.Health < 0.8 * hr.MaxHealth and os.clock() - t2 < 240 do
+				say(("resting before the door: %d%% HP"):format(hr.Health / hr.MaxHealth * 100))
+				if m.inFight() then c.AutoFarm = true else c.AutoFarm = false Remotes.InventoryRequest:FireServer("QuickHeal") end
+				task.wait(m.inFight() and 1 or 5)
+			end
+			c.AutoFarm = false
 			if not travel("boss door", DOOR, 5, 240) then G.doorTries = (G.doorTries or 0) + 1 if G.doorTries > 3 then G.doorResult = "no way to the door" break end end
 			before = W.inside
 		end
@@ -386,7 +394,7 @@ local function bossPhase()
 		G.nextBoss = os.clock() + 300
 		return
 	end
-	if m.inFight() or getgenv().LSA_Stats.state == "quest" then G.nextBoss = 0 return end
+	if m.inFight() or getgenv().LSA_Stats.state == "quest" then G.nextBoss = 0 c.AutoFarm = true return end -- fight back, then go on
 	G.mark("level12")
 	-- five changes in a row are enough, but not for ever: one character would have waited at one empty door all day (2026-12-22)
 	if (notes.hops or 0) >= 5 and os.time() - (notes.hopAt or 0) > 1200 then note("hops", 2) end
@@ -416,6 +424,10 @@ local function bossPhase()
 		note("hops", math.min(notes.hops or 0, 3)) -- leaving a killer does not use up the server changes
 		hop()
 		G.nextBoss = os.clock() + 5
+		return
+	end
+	if G.doorResult == "no way to the door" and G.offTheHill and G.offTheHill() then
+		G.bossTries, G.nextBoss = 0, os.clock() + 2
 		return
 	end
 	if G.doorResult == "no way to the door" and G.backToTown then -- up on the hills over the labyrinth: start again from the town
@@ -498,6 +510,37 @@ local function backToTown()
 end
 
 G.backToTown = backToTown
+
+-- Up on the hill behind the labyrinth the path finder finds nothing: the land below is not loaded yet.  A new server puts us back on the very
+-- same spot, and the town button has a pause of 20 minutes, so one character stood there for half an hour (2026-12-22).  Down in short legs,
+-- each inside the loaded land; every leg was walked for real.
+local WAYS = {
+	{ Vector3.new(-301, 124, -2031), Vector3.new(-374, 135, -1908), Vector3.new(-379, 119, -1863), Vector3.new(-414, 59, -1759), Vector3.new(-484, 46, -1623) },
+	{ Vector3.new(318, 52, -2017), Vector3.new(352, 52, -1869), Vector3.new(333, 50, -1801) },
+}
+function G.offTheHill()
+	local r = root()
+	if not r then return false end
+	local way, from, best
+	for _, w in ipairs(WAYS) do
+		for i, p in ipairs(w) do
+			local d = (p - r.Position).Magnitude
+			if d < 110 and (not best or d < best) then way, from, best = w, i, d end
+		end
+	end
+	if not way or from == #way and best < 15 then return false end
+	say("walking down from the hill")
+	for i = math.min(from + (best < 25 and 1 or 0), #way), #way do
+		local ok = false
+		for _ = 1, 3 do
+			ok = travel("down the hill", way[i], 12, 25)
+			if ok then break end
+			task.wait(2) -- the land ahead is still loading
+		end
+		if not ok then return false end
+	end
+	return true
+end
 
 -- the teleport gate in the town square: true, "open"/"closed" for a floor; go = true also presses its Teleport button
 local function gate(floor, go)
