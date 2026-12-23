@@ -274,7 +274,7 @@ local function attacker()
 	for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
 		local k = tostring(p:GetAttribute("Karma")):lower()
 		local q = p ~= lp and (k == "orange" or k == "red") and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-		if q and (q.Position - r.Position).Magnitude < 110 then return k .. " player close by" end
+		if q and (q.Position - r.Position).Magnitude < 220 then return k .. " player close by" end
 	end
 	return nil
 end
@@ -292,6 +292,7 @@ function G.doorWait()
 		for k, v in pairs(saved) do c[k] = v end
 	end
 	local t0, before = os.clock(), W.inside
+	local quietFrom
 	while running and G.on and os.clock() - t0 < (G.doorFor or 2700) do
 		local r = root()
 		if not r then G.doorResult = "died at the door" break end
@@ -339,6 +340,9 @@ function G.doorWait()
 			return
 		end
 		if W.inside < 2 then before = W.inside end
+		-- nobody even near the door for 7 minutes: another server (one character stood 18 minutes at a door nobody came to, 2026-12-22 17:54)
+		if not quietFrom or W.crowd > 0 then quietFrom = os.clock() end
+		if os.clock() - quietFrom > 420 then G.doorResult = "nobody came" break end
 		task.wait(0.5)
 	end
 	restore()
@@ -348,14 +352,18 @@ end
 -- ───────── the boss, as it was won on 2026-12-21: full server -> stock up -> wait at the door -> follow 2+ stronger players in ─────────
 -- Alone it is lost in 40 s, so this never goes in alone.  One attempt per account; a lost one stops here and waits for a person.
 local function hop()
+	if not (running and G.on) then return false, "switched off" end
 	local ok, body = pcall(function()
 		return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&limit=100&excludeFullGames=true")
 	end)
 	local ok2, d = pcall(function() return HS:JSONDecode(body) end)
 	if not (ok and ok2 and type(d.data) == "table") then return false, "no server list" end
-	local c = {}
+	local c, seen = {}, type(notes.seen) == "table" and notes.seen or {}
+	if not table.find(seen, game.JobId) then seen[#seen + 1] = game.JobId end
+	while #seen > 8 do table.remove(seen, 1) end
+	note("seen", seen) -- not back to a server that was quiet
 	for _, x in ipairs(d.data) do
-		if x.id ~= game.JobId and x.playing >= 16 and x.playing <= (x.maxPlayers or 24) - 2 and (x.fps or 60) > 45 then c[#c + 1] = x end
+		if not table.find(seen, x.id) and x.playing >= 16 and x.playing <= (x.maxPlayers or 24) - 2 and (x.fps or 60) > 45 then c[#c + 1] = x end
 	end
 	if #c == 0 then return false, "no fuller server" end
 	local x = c[math.random(1, math.min(#c, 8))]
@@ -379,7 +387,11 @@ local function bossPhase()
 	-- a loss that cost no life (3 left) is only some Col: try again, but not without money for potions; a lost life waits for a person
 	local tries, lives = notes.bossTries or 0, tonumber(lp:GetAttribute("Lives")) or 0
 	-- the potions of this try can be used up without a try (thrown out of a room, fights on the way): shop again instead of going in with none
-	if tries >= 1 and notes.stockedTry == tries and potions() < 2 and os.time() - (notes.stockedAt or 0) > 600 then note("stockedTry", -1) end
+	-- notes.noPotions (set for one character by its owner): straight to the door; in the room it hits, steps back below 60 % HP and waits
+	if notes.noPotions then
+		if notes.stockedTry ~= tries then G.bossTries = 0 note("stockedTry", tries) end
+		G.stocked = true
+	elseif tries >= 1 and notes.stockedTry == tries and potions() < 2 and os.time() - (notes.stockedAt or 0) > 600 then note("stockedTry", -1) end
 	if tries >= 1 and tries < 5 and lives >= 3 then
 		if (tonumber(lp:GetAttribute("Col")) or 0) < 1200 and potions() < 5 and notes.stockedTry ~= tries then
 			G.nextBoss = os.clock() + 120 -- the farm goes on meanwhile
@@ -420,6 +432,7 @@ local function bossPhase()
 	getgenv().DRILL_OK, getgenv().LSG_AllowBoss = true, true
 	G.doorFor, G.doorTries = 900, 0
 	local ok, err = pcall(G.doorWait)
+	if not (running and G.on) then return end -- switched off or replaced by a new version: that is not "nobody came" (it left good servers, 2026-12-22 18:03)
 	G.doorResult = ok and G.doorResult or tostring(err)
 	say("door: " .. tostring(G.doorResult))
 	if tostring(G.doorResult):find("^unsafe door") then
@@ -467,6 +480,7 @@ local function bossPhase()
 	else
 		G.bossTries = 0 -- we never got in: that was no attempt
 		-- never change the server out of a boss room: that throws the attempt away
+		if G.doorResult == "nobody came" then note("hops", math.min(notes.hops or 0, 3)) end -- the wait itself paces these changes
 		if (notes.hops or 0) < 5 and not (getgenv().LSB.insideRoom and getgenv().LSB.insideRoom()) then hop() end
 	end
 	G.nextBoss = os.clock() + 10
