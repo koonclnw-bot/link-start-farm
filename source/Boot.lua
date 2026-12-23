@@ -42,7 +42,9 @@ end
 -- Only for lost connections, server shutdowns and the 20-minute idle kick.  NOT for a kick by the game or a moderator (267) and not when the
 -- same account was opened somewhere else (273): coming back by force would be wrong there.  The way in is always floor 1: the game itself
 -- sends the character on to the floor it was on.  LinkStart/rejoin_off.txt turns this off; every return is written to rejoin_log.txt.
-local LOST = { [17] = true, [260] = true, [261] = true, [266] = true, [274] = true, [275] = true, [276] = true, [277] = true, [278] = true, [279] = true, [282] = true, [285] = true, [286] = true, [288] = true, [291] = true }
+local LOST = { [17] = true, [260] = true, [261] = true, [266] = true, [274] = true, [275] = true, [276] = true, [277] = true, [278] = true, [279] = true, [282] = true, [285] = true, [286] = true, [288] = true, [291] = true,
+	-- send / replicator / network errors, server out of memory, and the newer transport errors (1025 took all eight out at once, 2026-12-22)
+	[262] = true, [289] = true, [290] = true, [296] = true, [297] = true, [298] = true, [1024] = true, [1025] = true, [1026] = true, [1027] = true, [1028] = true, [1029] = true, [1030] = true }
 if not (isfile and isfile("LinkStart/rejoin_off.txt")) then
 	local GuiService, busy = game:GetService("GuiService"), false
 	local function note(text)

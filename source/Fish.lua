@@ -1045,7 +1045,9 @@ local function crowd(range)
 end
 -- Two or more at once, or badly hurt: run.  We sprint more than twice as fast as anything on this floor walks.  The engine's own
 -- "travel" gives up below half health, which left us standing among them; this one does not.
-local function runAway(why)
+-- (2026-12-22: the road points are written down with Y 3, inside the hill.  "Running away" found no way to them and stood still for
+-- 75 seconds, twice, parrying two hornets.  Now the height is the ground's own, and whoever does not get anywhere tries another way.)
+local function runAway(why, test)
 	local M, C, A = eng()
 	if not (M and A and A.walk) then return false end
 	M.bossMode, M.travelGoal, M.parkUntil, C.AutoFarm = nil, nil, nil, false
@@ -1060,19 +1062,62 @@ local function runAway(why)
 	local goals = {}
 	if floorNow() == 2 then
 		for k = #VIA2, 1, -1 do if r0 and VIA2[k].Z < r0.Position.Z - 30 then goals[#goals + 1] = VIA2[k] end end
-		goals[#goals + 1] = Vector3.new(0, 5, 20)
+		goals[#goals + 1] = M.places and M.places[1] and M.places[1].pos() or Vector3.new(0, 5, 20)
 	elseif C.HomePos then
 		goals[1] = C.HomePos
 	end
 	local t0, i, calm = os.clock(), 1, nil
-	while running and CFG.Enabled and goals[i] and os.clock() - t0 < 75 do
+	local from, fromAt, blocked, ran = r0 and r0.Position, os.clock(), 0, 0
+	local function fresh() -- the walker remembers "no way there" for up to a minute: forget it, this is another place
+		if M.noRoute then M.noRoute["api"] = nil end
+		M.route, M.onRoad = nil, nil
+	end
+	fresh()
+	while running and CFG.Enabled and goals[i] and os.clock() - t0 < (test or 75) do
 		local r = myRoot()
 		if not r then break end
-		if crowd(95) == 0 then calm = calm or os.clock() if os.clock() - calm > 1.2 then break end else calm = nil end
-		if flat(r.Position, goals[i]) < 12 then i += 1 if not goals[i] then break end end
-		A.walk(goals[i])
+		if crowd(95) == 0 and not test then calm = calm or os.clock() if os.clock() - calm > 1.2 then break end else calm = nil end
+		local goal = floorNow() == 2 and i < #goals and onGround(goals[i]) or goals[i]
+		if flat(r.Position, goal) < 12 then
+			i += 1
+			fresh()
+			if not goals[i] then break end
+		else
+			if flat(r.Position, from) > 9 then
+				ran += flat(r.Position, from)
+				from, fromAt = r.Position, os.clock()
+			elseif os.clock() - fromAt > 2 then -- not getting anywhere: the next point, and after three of them straight away from the monsters
+				blocked += 1
+				T(("running: no way to point %d of %d"):format(i, #goals))
+				if blocked == 3 or not goals[i + 1] then
+					local away = Vector3.zero
+					pcall(function()
+						local MS, MD = require(lp.PlayerScripts.MobState), require(game:GetService("ReplicatedStorage").Shared.MobData)
+						for _, h in ipairs(MS.handles()) do
+							local d = MD[h:GetAttribute("MobId")]
+							local v = r.Position - MS.cframeOf(h).Position
+							v = Vector3.new(v.X, 0, v.Z)
+							if d and d.aggressive and h:GetAttribute("Dead") ~= true and v.Magnitude < 60 and v.Magnitude > 0.5 then away += v.Unit / v.Magnitude end
+						end
+					end)
+					if away.Magnitude < 0.001 then away = Vector3.new(0, 0, -1) end
+					for k, turn in ipairs({ 0, 45, -45 }) do -- in front of the points that are left
+						table.insert(goals, i + k, onGround(r.Position + CFrame.Angles(0, math.rad(turn), 0) * away.Unit * 70))
+					end
+				end
+				if blocked > 7 then break end
+				i += 1
+				from, fromAt = r.Position, os.clock()
+				fresh()
+			end
+			if goals[i] then A.walk(floorNow() == 2 and i < #goals and onGround(goals[i]) or goals[i]) end
+		end
 		task.wait(0.07)
 	end
+	fresh()
+	S.lastRun = ("%s: %d studs in %.1f s, %d blocked"):format(why, ran, os.clock() - t0, blocked)
+	T("ran " .. S.lastRun)
+	if ran < 25 and crowd(45) > 0 and not test then S.corneredUntil = os.clock() + 40 end -- no way out: fighting back beats standing still
 	S.runAt = S.runAt or {}
 	if spot then -- driven off one place twice: look for another
 		S.runAt[spot.key] = (S.runAt[spot.key] or 0) + 1
@@ -1104,7 +1149,7 @@ local function defend()
 	do
 		local _, h = myRoot()
 		local n = crowd(34)
-		if n >= 2 or h and h.Health / h.MaxHealth < 0.4 then return runAway(n .. " around us") end
+		if (n >= 2 or h and h.Health / h.MaxHealth < 0.4) and os.clock() > (S.corneredUntil or 0) then return runAway(n .. " around us") end
 	end
 	S.state = "fighting off " .. id
 	T("fighting off " .. id)
@@ -1117,7 +1162,7 @@ local function defend()
 		task.wait(0.4)
 		local _, h2 = myRoot()
 		if not h2 then break end
-		if h2.Health / h2.MaxHealth < 0.4 or crowd(30) >= 2 and h2.Health / h2.MaxHealth < 0.75 then
+		if os.clock() > (S.corneredUntil or 0) and (h2.Health / h2.MaxHealth < 0.4 or crowd(30) >= 2 and h2.Health / h2.MaxHealth < 0.75) then
 			if cap > 0 and cap < 60 then pcall(setfpscap, cap) end
 			return runAway(("%d%% HP, %d around us"):format(h2.Health / h2.MaxHealth * 100, crowd(30)))
 		end
@@ -1132,6 +1177,7 @@ local function defend()
 end
 
 S.defend = defend
+S.runAway = runAway
 
 -- ───────── other players: from level 10 on they can kill us outside the towns (SafeArea / CombatConfig.PvP) ─────────
 -- Two deaths on 2026-12-21 looked like one: 250 HP gone in four seconds, no monster near, the bag taken at once.
@@ -1202,8 +1248,17 @@ local function hop(why)
 	saveTotals()
 	S.state = "changing the server"
 	pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(true) end)
-	pcall(function() Remotes.ServerListRequest:InvokeServer("Join", x.id) end)
-	task.wait(30)
+	task.spawn(pcall, function() Remotes.ServerListRequest:InvokeServer("Join", x.id) end)
+	local t0 = os.clock()
+	while running and os.clock() - t0 < 30 do -- the change takes a while: whoever is being hit meanwhile runs instead of standing there (2026-12-22, a red level 40)
+		task.wait(0.25)
+		local _, _, c2 = myRoot()
+		local l2 = c2 and c2:GetAttribute("LastHurtAt")
+		if type(l2) == "number" and workspace:GetServerTimeNow() - l2 < 2 and CFG.Enabled then
+			runAway("hit while changing the server", math.max(3, 30 - (os.clock() - t0)))
+			S.state = "changing the server"
+		end
+	end
 	return true
 end
 S.hop = hop
@@ -1315,6 +1370,7 @@ local function tick()
 	end
 	local r = myRoot()
 	if not r then S.state = "waiting for the character" task.wait(1) return end
+	if S.fleeTest then local t = S.fleeTest S.fleeTest = nil runAway("test", t) return end -- practice run, seconds
 	if defend() then return end
 	if fetchBag() then return end
 	if mindPlayers() then return end
