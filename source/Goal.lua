@@ -69,6 +69,7 @@ function G.light(on)
 	end)
 	G.lightOn = on
 	getgenv().LS_LIGHT = on
+	pcall(function() getgenv().LSS.show(on) end) -- the farm screen (Screen.lua) lies over the dark sheet
 end
 
 function G.set(on)
@@ -631,7 +632,7 @@ local function step()
 	local m, c = M(), C()
 	if not (m and c and root()) then return end
 	G.mark("start")
-	if not G.capped then G.capped = true pcall(setfpscap, game.PlaceId == FLOOR1 and 45 or 30) end -- fights need 60, more only heats the computer
+	if not G.capped and not (getgenv().LSA_M and getgenv().LSA_M.travelGoal) then G.capped = true pcall(setfpscap, game.PlaceId == FLOOR1 and 45 or G.lightOn and not G.lightWarm and 20 or 30) end -- fights need 60, more only heats the computer
 	spendStats()
 	-- a beginner with 3 lives loses only some Col by dying: finish the fight instead of running off at half health while the monster heals
 	-- (level 11: 8 kills in 20 minutes, 8 retreats).  From 10,000 Col on, or without that protection, careful again.
@@ -695,10 +696,15 @@ local function step()
 		say("floor 2: fishing")
 		G.mark("floor2")
 		local F = getgenv().LSF_Stats
+		-- the light mode is his choice (panel switch): by itself it hid the whole game (2026-12-21).  Once chosen it comes on right after
+		-- every join; the low frame rate waits for the first fish, because buying a rod or earning for it needs the full one.
+		if isfile("LinkStart/light_on_" .. lp.UserId .. ".txt") and not G.lightOn then
+			G.light(true)
+			if G.lightOn and (F and F.caught or 0) < 1 then G.lightWarm = true pcall(setfpscap, 60) end
+		end
 		if F and (F.caught or 0) >= 1 then
 			G.mark("firstfish")
-			-- the light mode is his choice now (panel switch): by itself it hid the whole game (2026-12-21)
-			if isfile("LinkStart/light_on_" .. lp.UserId .. ".txt") and not G.lightOn then G.light(true) end
+			if G.lightWarm then G.lightWarm = nil if G.lightOn then pcall(setfpscap, 20) end end
 		end
 		return
 	elseif game.PlaceId ~= FLOOR1 then

@@ -300,6 +300,7 @@ local function plainThai(t)
 	end
 	return t
 end
+getgenv().LS_PLAIN = plainThai -- the farm screen uses the same words
 local Main = Window:Tab({ Name = "[[home]] หน้าหลัก", Icon = "None" })
 local HR = Main:AddLeftGroupbox({ Name = "[[pulse]] ตอนนี้", Icon = "None" }) -- first: it is what one looks at
 local HL = Main:AddRightGroupbox({ Name = "[[sliders]] ปุ่มหลัก", Icon = "None" })
@@ -330,8 +331,8 @@ HL:Toggle({
 	end,
 })
 HL:Toggle({
-	Name = "[[leaf]] โหมดประหยัดเครื่อง",
-	Desc = "เปิดแล้วจะไม่เห็นภาพเกม เครื่องเบาลงมาก",
+	Name = "[[leaf]] หน้าจอฟาร์ม (ประหยัดเครื่อง)",
+	Desc = "ตัวใหญ่ เห็นเงินกับของทุกตัว ไม่วาดภาพเกม",
 	Flag = "HOME.Light",
 	Default = getgenv().LSG ~= nil and getgenv().LSG.lightOn == true,
 	Callback = function(on)
@@ -1126,3 +1127,9 @@ Window:Notify({
 	Type = "Success",
 	Duration = 6,
 })
+
+-- the farm screen: optional, and an error in it never stops the panel or the farm
+if isfile(DIR .. "Screen.lua") then
+	local ok, e = pcall(function() loadstring(readfile(DIR .. "Screen.lua"), "=LinkStartScreen")() end)
+	if not ok then warn("farm screen: " .. tostring(e)) end
+end
