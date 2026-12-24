@@ -463,7 +463,7 @@ FO:Toggle({
 })
 FO:Slider({
 	Name = "[[pack]] ขายเมื่อมีปลาครบ",
-	Min = 4, Max = 40, Step = 1, Suffix = " fish", Default = FC().SellAt,
+	Min = 10, Max = 200, Step = 5, Suffix = " fish", Default = FC().SellAt,
 	Callback = function(v) FC().SellAt = v end,
 })
 FO:Slider({

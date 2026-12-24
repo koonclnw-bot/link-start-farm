@@ -8,7 +8,7 @@ local SELL_TROUT  = true    -- true = ลงขาย River Trout ในตล�
 local AUTO_NEW    = true    -- true = บัญชีใหม่: สร้างตัวละครและเริ่มฟาร์มเอง / a brand-new account gets a character and starts by itself
 -- ─────────────────────────────────────────────────────────────────────────────────────
 
-local VERSION = "c8a419383c"
+local VERSION = "393823d1a4"
 local DIR = "LinkStart/"
 local FILES = {}
 
@@ -26058,7 +26058,7 @@ local DEFAULTS = {
 	BuyRod = true,       -- buy the Fishing Rod as soon as the Col is there
 	EarnCol = true,      -- no rod and no Col: let the farm engine earn it first
 	SellFish = true,     -- walk to the smith and sell the catch
-	SellAt = 14,         -- ... once this many fish are in the bag
+	SellAt = 100,        -- ... once this many fish are in the bag (bag holds 500; a trip costs ~30 s of fishing)
 	RetreatHp = 0.5,     -- below this HP fraction: stop and walk home
 	ReactMin = 0.18,     -- seconds between a bite and the hook (random between the two)
 	ReactMax = 0.42,
@@ -29213,7 +29213,7 @@ FO:Toggle({
 })
 FO:Slider({
 	Name = "[[pack]] ขายเมื่อมีปลาครบ",
-	Min = 4, Max = 40, Step = 1, Suffix = " fish", Default = FC().SellAt,
+	Min = 10, Max = 200, Step = 5, Suffix = " fish", Default = FC().SellAt,
 	Callback = function(v) FC().SellAt = v end,
 })
 FO:Slider({
