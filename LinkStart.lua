@@ -8,7 +8,7 @@ local SELL_TROUT  = true    -- true = ลงขาย River Trout ในตล�
 local AUTO_NEW    = true    -- true = บัญชีใหม่: สร้างตัวละครและเริ่มฟาร์มเอง / a brand-new account gets a character and starts by itself
 -- ─────────────────────────────────────────────────────────────────────────────────────
 
-local VERSION = "c631f759e6"
+local VERSION = "c8a419383c"
 local DIR = "LinkStart/"
 local FILES = {}
 
@@ -21820,6 +21820,7 @@ end
 -- There is no keyboard or mouse there, and not every phone executor may fake one.  The game has its own touch buttons (they exist on a PC
 -- too, only hidden): we call what they are connected to.  On by itself on a touch device; getgenv().LS_TOUCH = true / false forces it.
 M.touch = getgenv().LS_TOUCH
+if M.touch == nil and isfile and isfile("LinkStart/touch_" .. game.Players.LocalPlayer.UserId .. ".txt") then M.touch = true end -- one account at a time (freeze test)
 if M.touch == nil then
 	local UIS = game:GetService("UserInputService")
 	M.touch = UIS.TouchEnabled and not UIS.KeyboardEnabled
@@ -23130,7 +23131,17 @@ end
 function M.grid(from, to, limit)
 	local CELL, R = 3, 1.45
 	local params = M.wallParams
-	params.FilterDescendantsInstances = { lp.Character, workspace:FindFirstChild("ClientVillagers"), workspace:FindFirstChild("Fighters") }
+	local skip = { lp.Character }
+	for _, n in ipairs({ "ClientVillagers", "Fighters" }) do skip[#skip + 1] = workspace:FindFirstChild(n) end
+	-- somebody standing right where we start or want to go (fishing spot, shop) is no wall; anybody else is walked around
+	for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
+		local c = p ~= lp and p.Character
+		if c then
+			local q = c:GetPivot().Position
+			if (q - from).Magnitude < 7 or (q - to).Magnitude < 7 then skip[#skip + 1] = c end
+		end
+	end
+	params.FilterDescendantsInstances = skip
 	local t0 = os.clock()
 	local up, down = Vector3.new(0, 3.2, 0), Vector3.new(0, -14, 0)
 	local function ground(x, y, z)
@@ -23172,9 +23183,20 @@ function M.grid(from, to, limit)
 	end
 	local function dist(p) return Vector3.new(p.X - to.X, 0, p.Z - to.Z).Magnitude end
 	push(dist(start), nodes[key(0, 0)])
-	local open, goal, tries, near = OverlapParams.new(), nil, 0, nil
-	open.FilterType, open.RespectCanCollide = Enum.RaycastFilterType.Exclude, true
-	open.FilterDescendantsInstances = params.FilterDescendantsInstances
+	-- Is the way a -> b free for a body?  A sweep does not see a wall it already touches at its start.  Every spot is reached by such a
+	-- sweep, so only the very first one can touch a wall: there a line and a thin body are swept back from the other end as well.
+	-- (Until 2026-12-24 this asked GetPartBoundsInRadius = bounding boxes: open gateways and the ground beside houses counted as wall,
+	-- the route failed and the game's own path finder led into the corner of the gate.)
+	local function clear(a, b, first, wide)
+		local p, v = a + up, b - a
+		if workspace:Spherecast(p, R, v, params) then return false end
+		if wide and workspace:Spherecast(p, R + wide, v, params) then return false end
+		if first then
+			if workspace:Raycast(p, v, params) or workspace:Raycast(p + v, -v, params) or workspace:Spherecast(p + v, 0.6, -v, params) then return false end
+		end
+		return true
+	end
+	local goal, tries, near = nil, 0, nil
 	while n > 0 do
 		local c = pop()
 		if not c.done then
@@ -23183,7 +23205,11 @@ function M.grid(from, to, limit)
 			local dc = dist(c.p)
 			if dc <= 4 then goal = c break end
 			if not near or dc < near.d then near = { d = dc, node = c } end
-			if tries % 60 == 0 and os.clock() - t0 > (limit or 1.5) then break end
+			-- a slow computer or phone gets more time (at least 4,000 spots), or it finds no way and walks into walls
+			if tries % 60 == 0 then
+				local t = os.clock() - t0
+				if t > (limit or 1.5) and (tries >= 4000 or t > 1.5) then break end
+			end
 			for di = -1, 1 do
 				for dk = -1, 1 do
 					if di ~= 0 or dk ~= 0 then
@@ -23193,15 +23219,13 @@ function M.grid(from, to, limit)
 						if not (o and (o.done or o.bad)) then
 							if not o then
 								local p = ground(start.X + i * CELL, c.p.Y, start.Z + k * CELL)
-								-- a cast that starts inside a part does not see it: check that the spot itself is free
-								local free = p and #workspace:GetPartBoundsInRadius(p + Vector3.new(0, 3.4, 0), 1.2, open) == 0
-								o = { i = i, k = k, p = p, g = math.huge, bad = not free }
+								o = { i = i, k = k, p = p, g = math.huge, bad = p == nil }
 								nodes[id] = o
 							end
 							if not o.bad and math.abs(o.p.Y - c.p.Y) <= 3 then
 								local v = o.p - c.p
 								local g = c.g + v.Magnitude
-								if g < o.g and not workspace:Spherecast(c.p + up, R, v, params) then
+								if g < o.g and clear(c.p, o.p, c.from == nil) then
 									o.g, o.from = g, c
 									push(g + dist(o.p) * 1.1, o)
 								end
@@ -23223,7 +23247,7 @@ function M.grid(from, to, limit)
 		local b = math.min(#pts, a + 12)
 		while b > a + 1 do
 			local v = pts[b] - pts[a]
-			if math.abs(v.Y) < 4 and not workspace:Spherecast(pts[a] + up, R + 0.35, v, params) then break end
+			if math.abs(v.Y) < 4 and clear(pts[a], pts[b], a == 1, 0.35) then break end
 			b -= 1
 		end
 		out[#out + 1] = pts[b]
@@ -23282,7 +23306,7 @@ function M.plan(from, to, order)
 		if not okg then T("grid error: " .. tostring(gw):sub(1, 70)) gw = nil end
 		if gw and person and (short or 99) <= 12 then
 			for _, i in ipairs(order) do
-				local w = M.compute(i, from, to)
+				local w = i ~= 4 and M.compute(i, from, to) -- never the jumping route (4): it ends against the wall of the shop
 				if w and not M.badOn(w) and M.openEnd(w) then return w end
 			end
 			M.closest = { to = to, d = short, at = os.clock() }
@@ -23962,7 +23986,7 @@ local function dialogueOptions()
 					if c.Name == "Number" then num = tonumber(c.Text:match("%d+")) else label = c.Text end
 				end
 			end
-			if label and num then opts[#opts + 1] = { label = clean(label), num = num } end
+			if label and num then opts[#opts + 1] = { label = clean(label), num = num, btn = b } end
 		end
 	end
 	table.sort(opts, function(a, b) return a.num < b.num end)
@@ -24007,7 +24031,14 @@ function converse(npcId, prefer, stopWhen)
 		if #opts == 0 then break end
 		local o = pickOption(opts, prefer)
 		T(("dialogue %s: [%d] %s"):format(npcId, o.num, o.label:sub(1, 40)))
-		if NUMKEYS[o.num] then tap(NUMKEYS[o.num], 0.06) end
+		-- touch side: press the answer itself (the number keys are the hotbar there, so no shop ever opened)
+		if M.touch and o.btn and (M.fireSignal(o.btn.Activated) or M.fireSignal(o.btn.MouseButton1Click)) then
+			-- pressed
+		elseif NUMKEYS[o.num] then
+			elevate()
+			VIM:SendKeyEvent(true, NUMKEYS[o.num], false, game)
+			task.delay(0.06, function() elevate() VIM:SendKeyEvent(false, NUMKEYS[o.num], false, game) end)
+		end
 		task.wait(1.1)
 		if stopWhen and stopWhen() then break end
 	end
@@ -26366,6 +26397,7 @@ local function walkLeg(pos, radius, timeout, label)
 	while running and CFG.Enabled and M.travelGoal and os.clock() - t0 < timeout + 5 do
 		task.wait(0.25)
 		if not myRoot() then break end
+		if S.strongNear and S.strongNear() then M.travelGoal = nil break end -- stop walking: the main loop changes the server at once
 		if label:find("^the water") and spot and flat(myRoot().Position, spot.pos) < 300 and S.dangerAt and S.dangerAt(spot.pos, 85) then M.travelGoal = nil break end
 		local lh = lp.Character:GetAttribute("LastHurtAt")
 		if S.defend and fights < 3 and type(lh) == "number" and workspace:GetServerTimeNow() - lh < 1.5 then
@@ -26410,7 +26442,7 @@ local function travelTo(pos, radius, timeout, label)
 				local t1 = os.clock()
 				if not walkLeg(onGround(v), 14, 60, label .. " (safe way " .. i .. ")") then
 					-- refused at once = no way to this one point: go on to the next; anything else (hurt, too slow) ends the trip as before
-					if os.clock() - t1 > 4 or not myRoot() then return false end
+					if os.clock() - t1 > 4 or not myRoot() or (S.strongNear and S.strongNear()) then return false end
 					T("no way to road point " .. i .. " - on to the next")
 				end
 			end
@@ -26715,6 +26747,21 @@ local function fishStep()
 	if not st then S.state = "waiting for the fishing script" return end
 	S.state = "fishing: " .. st
 	if st == "idle" then
+		-- after a change of server at the water the arrival shield stays until the character moves, and every cast is refused
+		-- ("You can't do that while shielded", 2 minutes lost on 2026-12-23): jump, step towards the village and back
+		if ch:GetAttribute("SpawnShield") then
+			local h, p, _, C2 = ch:FindFirstChildOfClass("Humanoid"), r.Position, eng()
+			local dir = C2 and C2.HomePos and (C2.HomePos - p) * Vector3.new(1, 0, 1) or -r.CFrame.LookVector
+			S.state = "stepping out of the arrival shield"
+			T(S.state)
+			h.Jump = true
+			h:MoveTo(p + (dir.Magnitude > 1 and dir.Unit or Vector3.zAxis) * 8)
+			task.wait(1.5)
+			h:MoveTo(p)
+			task.wait(1.5)
+			if not ch:GetAttribute("SpawnShield") then refuseUntil, spotRefusals = 0, 0 end
+			return
+		end
 		if os.clock() < math.max(nextCast, refuseUntil) then return end
 		if not ensureSheathed() then T("could not sheathe the sword") nextCast = os.clock() + 3 return end
 		if spotRefusals >= 2 and spot then
@@ -27174,11 +27221,15 @@ S.runAway = runAway
 
 -- ───────── other players: from level 10 on they can kill us outside the towns (SafeArea / CombatConfig.PvP) ─────────
 -- Two deaths on 2026-12-21 looked like one: 250 HP gone in four seconds, no monster near, the bag taken at once.
+-- our own characters (LinkStart/names.json, by UserId) are never strangers: 7 of 17 changes of server in one night were a farm fleeing
+-- from another farm of ours whose karma was orange (2026-12-24)
+local OURS = {}
+pcall(function() for id in pairs(game:GetService("HttpService"):JSONDecode(readfile("LinkStart/names.json"))) do OURS[tostring(id)] = true end end)
 local function strangers(range, level)
 	local r, out = myRoot(), {}
 	if not r then return out end
 	for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
-		local c = p ~= lp and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+		local c = p ~= lp and not OURS[tostring(p.UserId)] and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 		if c then
 			local d, l, k = (c.Position - r.Position).Magnitude, tonumber(p:GetAttribute("Level")) or 1, p:GetAttribute("Karma")
 			if d < range and (l >= level or k == "red" or k == "orange") then out[#out + 1] = ("%s L%d %dst%s"):format(p.Name, l, d, k and k ~= "green" and " " .. tostring(k) or "") end
@@ -27256,6 +27307,18 @@ local function hop(why)
 end
 S.hop = hop
 local strangerSince
+-- the same question while walking (2026-12-23: two farms were killed on the road by levels 22 and 24, because only the main loop asked).
+-- false while a change of server is not possible anyway (just tried, or hit in the last 15 s), so that a walk is never cut for nothing
+S.strongNear = function()
+	if os.clock() < hopAt or floorNow() ~= 2 then return false end
+	local r, _, c = myRoot()
+	if not r or Vector3.new(r.Position.X, 0, r.Position.Z).Magnitude < 200 then return false end
+	local lh = c and c:GetAttribute("LastHurtAt")
+	if type(lh) == "number" and workspace:GetServerTimeNow() - lh < 15 then return false end
+	if #strangers(190, 16) == 0 then strangerSince = nil return false end
+	strangerSince = strangerSince or os.clock()
+	return os.clock() - strangerSince >= 1.5
+end
 local function mindPlayers()
 	if floorNow() ~= 2 then return false end
 	local r = myRoot()
@@ -27631,7 +27694,7 @@ G.notes, G.note = notes, note
 -- light mode: no 3D picture and 20 frames a second while fishing (CPU 19 % -> 2.5 %).  LinkStart/light_off.txt switches it off.
 function G.light(on)
 	if on and (isfile("LinkStart/light_off.txt") or isfile("LinkStart/light_off_" .. lp.UserId .. ".txt")) then return end
-	pcall(setfpscap, on and 20 or 60)
+	pcall(setfpscap, 60) -- steady: with 20 the cap changed at every walk, and four windows froze for good while walking (2026-12-23, cause not proven)
 	pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not on) end)
 	-- without the 3D picture the window is glaring white: a calm dark sheet behind our own windows instead (the game's HUD is hidden with it)
 	pcall(function()
@@ -28212,7 +28275,7 @@ local function step()
 	local m, c = M(), C()
 	if not (m and c and root()) then return end
 	G.mark("start")
-	if not G.capped and not (getgenv().LSA_M and getgenv().LSA_M.travelGoal) then G.capped = true pcall(setfpscap, game.PlaceId == FLOOR1 and 45 or G.lightOn and not G.lightWarm and 20 or 30) end -- fights need 60, more only heats the computer
+	if not G.capped and not (getgenv().LSA_M and getgenv().LSA_M.travelGoal) then G.capped = true pcall(setfpscap, G.lightOn and 60 or game.PlaceId == FLOOR1 and 45 or 30) end -- fights need 60, more only heats the computer
 	spendStats()
 	-- a beginner with 3 lives loses only some Col by dying: finish the fight instead of running off at half health while the monster heals
 	-- (level 11: 8 kills in 20 minutes, 8 retreats).  From 10,000 Col on, or without that protection, careful again.
@@ -28284,7 +28347,7 @@ local function step()
 		end
 		if F and (F.caught or 0) >= 1 then
 			G.mark("firstfish")
-			if G.lightWarm then G.lightWarm = nil if G.lightOn then pcall(setfpscap, 20) end end
+			G.lightWarm = nil
 		end
 		return
 	elseif game.PlaceId ~= FLOOR1 then
@@ -29822,6 +29885,49 @@ if isfile(DIR .. "Screen.lua") then
 end
 ]====]
 
+FILES["badspots_126607615038559.txt"] = [====[
+98,3,-15
+-191,10,-874
+-449,7,-387
+-195,9,-884
+-446,7,-427
+-107,3,25
+-106,4,11
+-238,29,-1168
+8,2,-200
+-8,2,-200
+-16,50,-1664
+-127,3,-153
+-29,46,-1516
+53,50,-1607
+54,51,-1612
+18,50,-1663
+166,51,-1826
+445,5,-320
+-169,5,-127
+98,6,-23
+66,2,34]====]
+
+FILES["badspots_79696697291467.txt"] = [====[
+-10,3,223
+-309,67,1079
+-341,64,1074
+-78,39,205
+-316,63,1086
+-299,25,944
+-321,62,1062
+-322,63,1034
+-324,63,1167
+-16,3,78
+-21,3,65
+-10,3,78
+147,3,-23
+-10,2,236
+-9,3,58
+-333,63,1167
+1,6,17
+-297,63,1047]====]
+
 FILES["defence_seed.json"] = [====[
 {"atk":{"LakeToad/TongueLash":{"n":31,"hurt":4,"prof":{"hold+0.00":{"n":8,"hurt":0},"tap+0.04":{"n":3,"hurt":1},"hold+0.12":{"n":1,"hurt":0},"dodge0.135":{"n":1,"hurt":0},"hold+0.08":{"n":17,"hurt":3},"dodge0.100":{"n":1,"hurt":0}},"kind":"melee"},"Mossback/RootSlam":{"n":368,"hurt":48,"prof":{"dodge0.170":{"n":81,"hurt":15},"dodge0.100":{"n":254,"hurt":27},"dodge0.135":{"n":33,"hurt":6}},"kind":"aoe"},"RedSpottedBeetle/Ram":{"n":197,"hurt":0,"prof":{"guard":{"n":197,"hurt":0}},"kind":"charge"},"IllfangTheKoboldLord/BladeRush":{"n":18,"hurt":0,"prof":{"guard":{"n":18,"hurt":0}},"kind":"charge"},"Wolf/Bite":{"n":340,"hurt":31,"prof":{"hold+0.00":{"n":301,"hurt":26},"tap+0.00":{"n":37,"hurt":4},"dodge0.100":{"n":1,"hurt":0},"tap+0.04":{"n":1,"hurt":1}},"kind":"melee"},"IllfangTheKoboldLord/CrescentSweep":{"n":8,"hurt":3,"prof":{"dodge0.170":{"n":4,"hurt":1},"dodge0.100":{"n":2,"hurt":1},"dodge0.135":{"n":2,"hurt":1}},"kind":"melee"},"ForestStag/AntlerToss":{"n":640,"hurt":18,"prof":{"tap+0.00":{"n":579,"hurt":9},"hold+0.00":{"n":35,"hurt":2},"tap+0.08":{"n":11,"hurt":2},"tap+0.04":{"n":13,"hurt":3},"hold+0.12":{"n":1,"hurt":1},"hold+0.08":{"n":1,"hurt":1}},"kind":"melee"},"LittleNepent/AcidSpit":{"n":824,"hurt":52,"prof":{"dodge0.170":{"n":46,"hurt":5},"dodge0.135":{"n":92,"hurt":7},"dodge0.100":{"n":686,"hurt":40}},"kind":"aoe"},"ForestBear/RearSlam":{"n":353,"hurt":23,"prof":{"tap+0.00":{"n":318,"hurt":21},"hold+0.00":{"n":35,"hurt":2}},"kind":"melee"},"BearCub/Swipe":{"n":24,"hurt":0,"prof":{"tap+0.00":{"n":24,"hurt":0}},"kind":"melee"},"GrizzlyBear/RearSlam":{"n":216,"hurt":13,"prof":{"tap+0.00":{"n":200,"hurt":11},"hold+0.00":{"n":16,"hurt":2}},"kind":"melee"},"ForestStag/AntlerCharge":{"n":263,"hurt":15,"prof":{"guard":{"n":251,"hurt":12},"tap+0.04":{"n":4,"hurt":1},"dodge0.170":{"n":3,"hurt":1},"dodge0.135":{"n":2,"hurt":1},"dodge0.100":{"n":3,"hurt":0}},"kind":"charge"},"IllfangTheKoboldLord/AxeCleave":{"n":13,"hurt":1,"prof":{"tap+0.00":{"n":11,"hurt":1},"hold+0.00":{"n":2,"hurt":0}},"kind":"melee"},"IllfangTheKoboldLord/AxeChop":{"n":14,"hurt":1,"prof":{"tap+0.00":{"n":13,"hurt":0},"hold+0.00":{"n":1,"hurt":1}},"kind":"melee"},"StormHornet/StaticField":{"n":116,"hurt":15,"prof":{"dodge0.170":{"n":82,"hurt":9},"dodge0.135":{"n":29,"hurt":5},"dodge0.100":{"n":5,"hurt":1}},"kind":"aoe"},"RuinKoboldTrooper/Cleave":{"n":1820,"hurt":77,"prof":{"tap+0.00":{"n":960,"hurt":46},"hold+0.00":{"n":851,"hurt":26},"tap+0.08":{"n":1,"hurt":1},"tap+0.04":{"n":1,"hurt":1},"hold+0.08":{"n":4,"hurt":2},"tap+0.12":{"n":3,"hurt":1}},"kind":"melee"},"RedSpottedBeetle/Pinch":{"n":141,"hurt":19,"prof":{"hold+0.00":{"n":133,"hurt":17},"tap+0.00":{"n":8,"hurt":2}},"kind":"melee"},"MountainRam/Headbutt":{"n":2901,"hurt":116,"prof":{"tap+0.00":{"n":229,"hurt":9},"hold+0.00":{"n":2672,"hurt":107}},"kind":"melee"},"DireWolf/Bite":{"n":1223,"hurt":160,"prof":{"tap+0.00":{"n":1148,"hurt":148},"hold+0.00":{"n":75,"hurt":12}},"kind":"melee"},"ForestBear/Swipe":{"n":588,"hurt":24,"prof":{"tap+0.00":{"n":559,"hurt":22},"hold+0.00":{"n":29,"hurt":2}},"kind":"melee"},"GrizzlyBear/Swipe":{"n":502,"hurt":20,"prof":{"tap+0.00":{"n":455,"hurt":16},"hold+0.00":{"n":47,"hurt":4}},"kind":"melee"},"KoboldHound/Bite":{"n":456,"hurt":39,"prof":{"tap+0.00":{"n":438,"hurt":37},"hold+0.00":{"n":18,"hurt":2}},"kind":"melee"},"DireWolf/Howl":{"n":299,"hurt":38,"prof":{"dodge0.170":{"n":10,"hurt":2},"dodge0.135":{"n":260,"hurt":32},"dodge0.100":{"n":29,"hurt":4}},"kind":"aoe"},"IllfangTheKoboldLord/Skyfall":{"n":5,"hurt":0,"prof":{"dodge0.100":{"n":5,"hurt":0}},"kind":"ricochet"},"Wolf/Pounce":{"n":300,"hurt":23,"prof":{"dodge0.100":{"n":274,"hurt":19},"dodge0.170":{"n":6,"hurt":1},"dodge0.135":{"n":20,"hurt":3}},"kind":"leap"},"LittleNepentFlowering/AcidSpit":{"n":198,"hurt":16,"prof":{"dodge0.135":{"n":166,"hurt":11},"dodge0.170":{"n":14,"hurt":2},"dodge0.100":{"n":18,"hurt":3}},"kind":"aoe"},"DireWolf/Pounce":{"n":1070,"hurt":43,"prof":{"dodge0.170":{"n":65,"hurt":4},"dodge0.100":{"n":946,"hurt":35},"dodge0.135":{"n":59,"hurt":4}},"kind":"leap"},"CragLizard/Lunge":{"n":3102,"hurt":206,"prof":{"tap+0.00":{"n":542,"hurt":44},"hold+0.00":{"n":2560,"hurt":162}},"kind":"melee"},"IllfangTheKoboldLord/Rush":{"n":38,"hurt":1,"prof":{"guard":{"n":38,"hurt":1}},"kind":"charge"},"GrizzlyBear/BluffCharge":{"n":189,"hurt":24,"prof":{"guard":{"n":189,"hurt":24}},"kind":"charge"},"StormHornet/ThunderDive":{"n":327,"hurt":6,"prof":{"dodge0.100":{"n":305,"hurt":5},"dodge0.135":{"n":11,"hurt":1},"dodge0.170":{"n":11,"hurt":0}},"kind":"leap"},"CragLizard/TailSpin":{"n":1331,"hurt":142,"prof":{"dodge0.170":{"n":221,"hurt":24},"dodge0.100":{"n":1036,"hurt":110},"dodge0.135":{"n":74,"hurt":8}},"kind":"aoe"},"LakeToad/Hop":{"n":22,"hurt":3,"prof":{"dodge0.170":{"n":5,"hurt":0},"dodge0.100":{"n":17,"hurt":3}},"kind":"leap"},"KoboldHound/Pounce":{"n":429,"hurt":12,"prof":{"dodge0.100":{"n":298,"hurt":10},"dodge0.135":{"n":114,"hurt":1},"dodge0.170":{"n":17,"hurt":1}},"kind":"leap"},"IllfangTheKoboldLord/LungeThrust":{"n":16,"hurt":1,"prof":{"guard":{"n":16,"hurt":1}},"kind":"charge"},"StormHornet/Jab":{"n":179,"hurt":15,"prof":{"hold+0.00":{"n":170,"hurt":13},"tap+0.00":{"n":9,"hurt":2}},"kind":"melee"},"IllfangTheKoboldLord/BladeFlurry":{"n":13,"hurt":0,"prof":{"hold+0.00":{"n":11,"hurt":0},"tap+0.00":{"n":2,"hurt":0}},"kind":"melee"},"MotherBear/RearSlam":{"n":34,"hurt":2,"prof":{"tap+0.00":{"n":32,"hurt":1},"hold+0.00":{"n":2,"hurt":1}},"kind":"melee"},"MotherBear/Swipe":{"n":70,"hurt":3,"prof":{"tap+0.00":{"n":57,"hurt":3},"hold+0.00":{"n":13,"hurt":0}},"kind":"melee"},"IllfangTheKoboldLord/LeapCleave":{"n":15,"hurt":0,"prof":{"dodge0.100":{"n":15,"hurt":0}},"kind":"leap"},"Windwasp/Sting":{"n":317,"hurt":11,"prof":{"dodge0.170":{"n":107,"hurt":2},"dodge0.135":{"n":153,"hurt":4},"dodge0.100":{"n":57,"hurt":5}},"kind":"leap"},"IllfangTheKoboldLord/Kick":{"n":16,"hurt":0,"prof":{"hold+0.00":{"n":15,"hurt":0},"tap+0.00":{"n":1,"hurt":0}},"kind":"melee"},"BearCub/RearSlam":{"n":15,"hurt":1,"prof":{"tap+0.00":{"n":13,"hurt":1},"hold+0.00":{"n":2,"hurt":0}},"kind":"melee"},"RuinKoboldSentinel/HalberdBacksweep":{"n":198,"hurt":8,"prof":{"tap+0.00":{"n":181,"hurt":7},"hold+0.00":{"n":17,"hurt":1}},"kind":"melee"},"RuinKoboldTrooper/DoubleSlash":{"n":2638,"hurt":129,"prof":{"tap+0.00":{"n":2425,"hurt":110},"hold+0.00":{"n":202,"hurt":13},"tap+0.08":{"n":6,"hurt":2},"tap+0.04":{"n":1,"hurt":1},"hold+0.12":{"n":1,"hurt":1},"hold+0.08":{"n":2,"hurt":1},"tap+0.12":{"n":1,"hurt":1}},"kind":"melee"},"IllfangTheKoboldLord/BucklerSlam":{"n":12,"hurt":0,"prof":{"hold+0.00":{"n":12,"hurt":0}},"kind":"melee"},"IllfangTheKoboldLord/HelmSplitter":{"n":17,"hurt":0,"prof":{"guard":{"n":17,"hurt":0}},"kind":"ricochet"},"IllfangTheKoboldLord/BucklerBash":{"n":28,"hurt":6,"prof":{"hold+0.00":{"n":21,"hurt":4},"tap+0.00":{"n":7,"hurt":2}},"kind":"melee"},"LittleNepent/VineWhip":{"n":1166,"hurt":93,"prof":{"tap+0.00":{"n":180,"hurt":20},"hold+0.00":{"n":986,"hurt":73}},"kind":"melee"},"MountainRam/RamCharge":{"n":844,"hurt":14,"prof":{"guard":{"n":844,"hurt":14}},"kind":"charge"},"Mossback/BranchSweep":{"n":896,"hurt":22,"prof":{"tap+0.00":{"n":375,"hurt":9},"hold+0.00":{"n":521,"hurt":13}},"kind":"melee"},"LittleNepentFlowering/VineWhip":{"n":354,"hurt":21,"prof":{"tap+0.00":{"n":329,"hurt":18},"hold+0.00":{"n":25,"hurt":3}},"kind":"melee"},"RedSpottedBeetle/RearUp":{"n":60,"hurt":3,"prof":{"dodge0.170":{"n":2,"hurt":0},"dodge0.135":{"n":55,"hurt":2},"dodge0.100":{"n":3,"hurt":1}},"kind":"aoe"},"ForestStag/Kick":{"n":966,"hurt":142,"prof":{"tap+0.00":{"n":877,"hurt":124},"hold+0.00":{"n":48,"hurt":8},"tap+0.04":{"n":4,"hurt":2},"hold+0.12":{"n":3,"hurt":1},"dodge0.170":{"n":1,"hurt":0},"tap+0.08":{"n":7,"hurt":2},"hold+0.08":{"n":19,"hurt":2},"dodge0.135":{"n":1,"hurt":1},"tap+0.12":{"n":1,"hurt":1},"dodge0.100":{"n":5,"hurt":1}},"kind":"melee"},"RuinKoboldSentinel/HalberdSweep":{"n":211,"hurt":16,"prof":{"tap+0.00":{"n":6,"hurt":1},"hold+0.00":{"n":205,"hurt":15}},"kind":"melee"},"KoboldHound/Maul":{"n":237,"hurt":18,"prof":{"tap+0.00":{"n":23,"hurt":2},"hold+0.00":{"n":214,"hurt":16}},"kind":"melee"},"Windwasp/Bite":{"n":345,"hurt":17,"prof":{"tap+0.00":{"n":269,"hurt":9},"hold+0.00":{"n":76,"hurt":8}},"kind":"melee"},"IllfangTheKoboldLord/AxeCleaveFinish":{"n":10,"hurt":0,"prof":{"hold+0.00":{"n":10,"hurt":0}},"kind":"melee"},"IllfangTheKoboldLord/JumpSlam":{"n":19,"hurt":1,"prof":{"dodge0.170":{"n":17,"hurt":0},"dodge0.135":{"n":1,"hurt":0},"dodge0.100":{"n":1,"hurt":1}},"kind":"leap"},"BullbousBow/Rush":{"n":59,"hurt":3,"prof":{"guard":{"n":59,"hurt":3}},"kind":"charge"},"BullbousBow/RushAgain":{"n":28,"hurt":4,"prof":{"guard":{"n":28,"hurt":4}},"kind":"charge"},"IllfangTheKoboldLord/LowSweep":{"n":7,"hurt":0,"prof":{"hold+0.00":{"n":6,"hurt":0},"tap+0.00":{"n":1,"hurt":0}},"kind":"melee"},"FieldScarecrow/Reap":{"n":6,"hurt":0,"prof":{"hold+0.00":{"n":6,"hurt":0}},"kind":"melee"},"BurrowMole/Burrow":{"n":43,"hurt":2,"prof":{"dodge0.170":{"n":2,"hurt":0},"dodge0.100":{"n":39,"hurt":1},"dodge0.135":{"n":2,"hurt":1}},"kind":"leap"},"BurrowMole/Scratch":{"n":57,"hurt":0,"prof":{"tap+0.00":{"n":25,"hurt":0},"hold+0.00":{"n":32,"hurt":0}},"kind":"melee"},"FieldScarecrow/ScytheSweep":{"n":7,"hurt":0,"prof":{"hold+0.00":{"n":7,"hurt":0}},"kind":"melee"},"FrenzyBoar/Gore":{"n":641,"hurt":72,"prof":{"tap+0.00":{"n":342,"hurt":30},"tap+0.04":{"n":179,"hurt":17},"hold+0.12":{"n":9,"hurt":2},"dodge0.170":{"n":16,"hurt":1},"hold-0.08":{"n":6,"hurt":4},"tap+0.08":{"n":7,"hurt":1},"tap+0.06":{"n":16,"hurt":2},"hold+0.00":{"n":22,"hurt":3},"tap+0.16":{"n":7,"hurt":2},"tap+0.12":{"n":11,"hurt":1},"dodge0.100":{"n":11,"hurt":3},"hold+0.08":{"n":9,"hurt":3},"tap-0.06":{"n":6,"hurt":3}},"kind":"melee"},"IllfangTheKoboldLord/Groundbreaker":{"n":3,"hurt":0,"prof":{"dodge0.100":{"n":3,"hurt":0}},"kind":"aoe"},"BladeWolf/LeapSlash":{"n":16,"hurt":0,"prof":{"dodge0.170":{"n":16,"hurt":0}},"kind":"leap"},"TremblingOx/Charge":{"n":28,"hurt":2,"prof":{"guard":{"n":28,"hurt":2}},"kind":"charge"},"FrenzyBoar/Charge":{"n":111,"hurt":22,"prof":{"guard":{"n":46,"hurt":0},"tap+0.08":{"n":1,"hurt":1},"tap+0.04":{"n":8,"hurt":2},"hold+0.00":{"n":2,"hurt":0},"dodge0.170":{"n":10,"hurt":3},"dodge0.135":{"n":5,"hurt":2},"tap+0.00":{"n":2,"hurt":2},"dodge0.100":{"n":37,"hurt":12}},"kind":"charge"},"BullbousBow/HornToss":{"n":58,"hurt":10,"prof":{"tap+0.00":{"n":43,"hurt":8},"hold+0.00":{"n":15,"hurt":2}},"kind":"melee"},"BladeWolf/Slash":{"n":10,"hurt":0,"prof":{"hold+0.00":{"n":10,"hurt":0}},"kind":"melee"},"TremblingOx/Stomp":{"n":5,"hurt":0,"prof":{"dodge0.135":{"n":1,"hurt":0},"dodge0.170":{"n":1,"hurt":0},"dodge0.100":{"n":3,"hurt":0}},"kind":"aoe"},"IllfangTheKoboldLord/TailSweep":{"n":3,"hurt":0,"prof":{"tap+0.00":{"n":3,"hurt":0}},"kind":"melee"},"TremblingOx/Hook":{"n":12,"hurt":0,"prof":{"hold+0.00":{"n":12,"hurt":0}},"kind":"melee"},"BullbousBow/Trample":{"n":34,"hurt":6,"prof":{"dodge0.100":{"n":5,"hurt":2},"dodge0.135":{"n":27,"hurt":3},"dodge0.170":{"n":2,"hurt":1}},"kind":"aoe"},"BloatedToad/PoisonSpit":{"n":1,"hurt":0,"prof":{"dodge0.100":{"n":1,"hurt":0}},"kind":"aoe"},"IllfangTheKoboldLord/AxeChopAgain":{"n":5,"hurt":0,"prof":{"hold+0.00":{"n":5,"hurt":0}},"kind":"melee"},"LittleNepent/FeintVineWhip":{"n":11,"hurt":0,"prof":{"tap+0.00":{"n":1,"hurt":0},"hold+0.00":{"n":10,"hurt":0}},"kind":"melee"},"GrizzlyBear/FeintBluffCharge":{"n":16,"hurt":0,"prof":{"guard":{"n":16,"hurt":0}},"kind":"charge"},"AlphaDireWolf/Pounce":{"n":1,"hurt":0,"prof":{"dodge0.100":{"n":1,"hurt":0}},"kind":"leap"},"BladeWolf/Spin":{"n":1,"hurt":0,"prof":{"dodge0.170":{"n":1,"hurt":0}},"kind":"aoe"},"DireWolf/FeintBite":{"n":4,"hurt":0,"prof":{"tap+0.00":{"n":4,"hurt":0}},"kind":"melee"},"LittleNepentFlowering/FeintVineWhip":{"n":6,"hurt":0,"prof":{"tap+0.00":{"n":6,"hurt":0}},"kind":"melee"},"IllfangTheKoboldLord/Stomp":{"n":1,"hurt":0,"prof":{"dodge0.100":{"n":1,"hurt":0}},"kind":"aoe"}},"kind":{"charge":{"n":1807,"hurt":86},"melee":{"n":20587,"hurt":1330},"aoe":{"n":3241,"hurt":320},"ricochet":{"n":22,"hurt":0},"leap":{"n":2559,"hurt":101}},"cal3":{"CragLizard/Lunge":{"delta":0.0144,"n":10},"Mossback/RootSlam":{"delta":-0.0282,"n":10},"Wolf/Bite":{"delta":0.0017,"n":10},"ForestStag/AntlerToss":{"delta":0.0071,"n":10},"LittleNepent/AcidSpit":{"delta":-0.0541,"n":10},"ForestBear/RearSlam":{"delta":0.0099,"n":10},"KoboldHound/Maul":{"delta":0.0184,"n":10},"StormHornet/StaticField":{"delta":0.0028,"n":10},"RuinKoboldTrooper/Cleave":{"delta":0.0302,"n":10},"MountainRam/Headbutt":{"delta":0.0093,"n":10},"GrizzlyBear/Swipe":{"delta":0.0123,"n":10},"KoboldHound/Bite":{"delta":0.0079,"n":10},"DireWolf/Howl":{"delta":-0.0181,"n":10},"LittleNepentFlowering/AcidSpit":{"delta":-0.0212,"n":10},"ForestBear/Swipe":{"delta":0.0122,"n":10},"StormHornet/ThunderDive":{"delta":-0.002,"n":10},"KoboldHound/Pounce":{"delta":0.0127,"n":10},"MotherBear/RearSlam":{"delta":0.0165,"n":10},"MotherBear/Swipe":{"delta":0.0092,"n":10},"RedSpottedBeetle/Pinch":{"delta":0.013,"n":10},"RuinKoboldSentinel/HalberdBacksweep":{"delta":0.0133,"n":10},"RuinKoboldTrooper/DoubleSlash":{"delta":0.015,"n":10},"Windwasp/Bite":{"delta":0.0308,"n":10},"Wolf/Pounce":{"delta":0.0098,"n":10},"Windwasp/Sting":{"delta":0.0363,"n":10},"LittleNepent/VineWhip":{"delta":0.0083,"n":10},"Mossback/BranchSweep":{"delta":0.0133,"n":10},"DireWolf/Bite":{"delta":-0.0058,"n":10},"RuinKoboldSentinel/HalberdSweep":{"delta":0.0204,"n":10},"ForestStag/Kick":{"delta":0.0141,"n":10},"CragLizard/TailSpin":{"delta":-0.025,"n":10},"LittleNepentFlowering/VineWhip":{"delta":0.0054,"n":10},"StormHornet/Jab":{"delta":0.0236,"n":10},"GrizzlyBear/RearSlam":{"delta":0.0096,"n":10},"DireWolf/Pounce":{"delta":-0.0116,"n":10},"BurrowMole/Scratch":{"delta":0.0095,"n":10},"BullbousBow/HornToss":{"delta":0.0156,"n":10},"FrenzyBoar/Gore":{"delta":0.0192,"n":10},"RedSpottedBeetle/RearUp":{"delta":-0.0029,"n":10}}}]====]
 
@@ -29924,7 +30030,9 @@ pcall(makefolder, (DIR:gsub("/$", "")))
 if first or not isfile(DIR .. "version.txt") or readfile(DIR .. "version.txt") ~= VERSION then
 	for name, text in pairs(FILES) do
 		-- your own market settings survive an update
-		if not (name == "market_default.json" and not first) then writefile(DIR .. name, text) end
+		-- and so do the wall corners your own characters have learned (badspots_*.txt)
+		local keep = name == "market_default.json" and not first or name:sub(1, 9) == "badspots_" and isfile(DIR .. name)
+		if not keep then writefile(DIR .. name, text) end
 	end
 	if first then
 		writefile(DIR .. "sell_hearts.txt", SELL_HEARTS and "on" or "off")

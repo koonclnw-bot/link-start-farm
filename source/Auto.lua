@@ -132,6 +132,7 @@ end
 -- There is no keyboard or mouse there, and not every phone executor may fake one.  The game has its own touch buttons (they exist on a PC
 -- too, only hidden): we call what they are connected to.  On by itself on a touch device; getgenv().LS_TOUCH = true / false forces it.
 M.touch = getgenv().LS_TOUCH
+if M.touch == nil and isfile and isfile("LinkStart/touch_" .. game.Players.LocalPlayer.UserId .. ".txt") then M.touch = true end -- one account at a time (freeze test)
 if M.touch == nil then
 	local UIS = game:GetService("UserInputService")
 	M.touch = UIS.TouchEnabled and not UIS.KeyboardEnabled
@@ -1442,7 +1443,17 @@ end
 function M.grid(from, to, limit)
 	local CELL, R = 3, 1.45
 	local params = M.wallParams
-	params.FilterDescendantsInstances = { lp.Character, workspace:FindFirstChild("ClientVillagers"), workspace:FindFirstChild("Fighters") }
+	local skip = { lp.Character }
+	for _, n in ipairs({ "ClientVillagers", "Fighters" }) do skip[#skip + 1] = workspace:FindFirstChild(n) end
+	-- somebody standing right where we start or want to go (fishing spot, shop) is no wall; anybody else is walked around
+	for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
+		local c = p ~= lp and p.Character
+		if c then
+			local q = c:GetPivot().Position
+			if (q - from).Magnitude < 7 or (q - to).Magnitude < 7 then skip[#skip + 1] = c end
+		end
+	end
+	params.FilterDescendantsInstances = skip
 	local t0 = os.clock()
 	local up, down = Vector3.new(0, 3.2, 0), Vector3.new(0, -14, 0)
 	local function ground(x, y, z)
@@ -1484,9 +1495,20 @@ function M.grid(from, to, limit)
 	end
 	local function dist(p) return Vector3.new(p.X - to.X, 0, p.Z - to.Z).Magnitude end
 	push(dist(start), nodes[key(0, 0)])
-	local open, goal, tries, near = OverlapParams.new(), nil, 0, nil
-	open.FilterType, open.RespectCanCollide = Enum.RaycastFilterType.Exclude, true
-	open.FilterDescendantsInstances = params.FilterDescendantsInstances
+	-- Is the way a -> b free for a body?  A sweep does not see a wall it already touches at its start.  Every spot is reached by such a
+	-- sweep, so only the very first one can touch a wall: there a line and a thin body are swept back from the other end as well.
+	-- (Until 2026-12-24 this asked GetPartBoundsInRadius = bounding boxes: open gateways and the ground beside houses counted as wall,
+	-- the route failed and the game's own path finder led into the corner of the gate.)
+	local function clear(a, b, first, wide)
+		local p, v = a + up, b - a
+		if workspace:Spherecast(p, R, v, params) then return false end
+		if wide and workspace:Spherecast(p, R + wide, v, params) then return false end
+		if first then
+			if workspace:Raycast(p, v, params) or workspace:Raycast(p + v, -v, params) or workspace:Spherecast(p + v, 0.6, -v, params) then return false end
+		end
+		return true
+	end
+	local goal, tries, near = nil, 0, nil
 	while n > 0 do
 		local c = pop()
 		if not c.done then
@@ -1495,7 +1517,11 @@ function M.grid(from, to, limit)
 			local dc = dist(c.p)
 			if dc <= 4 then goal = c break end
 			if not near or dc < near.d then near = { d = dc, node = c } end
-			if tries % 60 == 0 and os.clock() - t0 > (limit or 1.5) then break end
+			-- a slow computer or phone gets more time (at least 4,000 spots), or it finds no way and walks into walls
+			if tries % 60 == 0 then
+				local t = os.clock() - t0
+				if t > (limit or 1.5) and (tries >= 4000 or t > 1.5) then break end
+			end
 			for di = -1, 1 do
 				for dk = -1, 1 do
 					if di ~= 0 or dk ~= 0 then
@@ -1505,15 +1531,13 @@ function M.grid(from, to, limit)
 						if not (o and (o.done or o.bad)) then
 							if not o then
 								local p = ground(start.X + i * CELL, c.p.Y, start.Z + k * CELL)
-								-- a cast that starts inside a part does not see it: check that the spot itself is free
-								local free = p and #workspace:GetPartBoundsInRadius(p + Vector3.new(0, 3.4, 0), 1.2, open) == 0
-								o = { i = i, k = k, p = p, g = math.huge, bad = not free }
+								o = { i = i, k = k, p = p, g = math.huge, bad = p == nil }
 								nodes[id] = o
 							end
 							if not o.bad and math.abs(o.p.Y - c.p.Y) <= 3 then
 								local v = o.p - c.p
 								local g = c.g + v.Magnitude
-								if g < o.g and not workspace:Spherecast(c.p + up, R, v, params) then
+								if g < o.g and clear(c.p, o.p, c.from == nil) then
 									o.g, o.from = g, c
 									push(g + dist(o.p) * 1.1, o)
 								end
@@ -1535,7 +1559,7 @@ function M.grid(from, to, limit)
 		local b = math.min(#pts, a + 12)
 		while b > a + 1 do
 			local v = pts[b] - pts[a]
-			if math.abs(v.Y) < 4 and not workspace:Spherecast(pts[a] + up, R + 0.35, v, params) then break end
+			if math.abs(v.Y) < 4 and clear(pts[a], pts[b], a == 1, 0.35) then break end
 			b -= 1
 		end
 		out[#out + 1] = pts[b]
@@ -1594,7 +1618,7 @@ function M.plan(from, to, order)
 		if not okg then T("grid error: " .. tostring(gw):sub(1, 70)) gw = nil end
 		if gw and person and (short or 99) <= 12 then
 			for _, i in ipairs(order) do
-				local w = M.compute(i, from, to)
+				local w = i ~= 4 and M.compute(i, from, to) -- never the jumping route (4): it ends against the wall of the shop
 				if w and not M.badOn(w) and M.openEnd(w) then return w end
 			end
 			M.closest = { to = to, d = short, at = os.clock() }
@@ -2274,7 +2298,7 @@ local function dialogueOptions()
 					if c.Name == "Number" then num = tonumber(c.Text:match("%d+")) else label = c.Text end
 				end
 			end
-			if label and num then opts[#opts + 1] = { label = clean(label), num = num } end
+			if label and num then opts[#opts + 1] = { label = clean(label), num = num, btn = b } end
 		end
 	end
 	table.sort(opts, function(a, b) return a.num < b.num end)
@@ -2319,7 +2343,14 @@ function converse(npcId, prefer, stopWhen)
 		if #opts == 0 then break end
 		local o = pickOption(opts, prefer)
 		T(("dialogue %s: [%d] %s"):format(npcId, o.num, o.label:sub(1, 40)))
-		if NUMKEYS[o.num] then tap(NUMKEYS[o.num], 0.06) end
+		-- touch side: press the answer itself (the number keys are the hotbar there, so no shop ever opened)
+		if M.touch and o.btn and (M.fireSignal(o.btn.Activated) or M.fireSignal(o.btn.MouseButton1Click)) then
+			-- pressed
+		elseif NUMKEYS[o.num] then
+			elevate()
+			VIM:SendKeyEvent(true, NUMKEYS[o.num], false, game)
+			task.delay(0.06, function() elevate() VIM:SendKeyEvent(false, NUMKEYS[o.num], false, game) end)
+		end
 		task.wait(1.1)
 		if stopWhen and stopWhen() then break end
 	end

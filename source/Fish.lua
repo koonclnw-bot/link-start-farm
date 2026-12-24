@@ -373,6 +373,7 @@ local function walkLeg(pos, radius, timeout, label)
 	while running and CFG.Enabled and M.travelGoal and os.clock() - t0 < timeout + 5 do
 		task.wait(0.25)
 		if not myRoot() then break end
+		if S.strongNear and S.strongNear() then M.travelGoal = nil break end -- stop walking: the main loop changes the server at once
 		if label:find("^the water") and spot and flat(myRoot().Position, spot.pos) < 300 and S.dangerAt and S.dangerAt(spot.pos, 85) then M.travelGoal = nil break end
 		local lh = lp.Character:GetAttribute("LastHurtAt")
 		if S.defend and fights < 3 and type(lh) == "number" and workspace:GetServerTimeNow() - lh < 1.5 then
@@ -417,7 +418,7 @@ local function travelTo(pos, radius, timeout, label)
 				local t1 = os.clock()
 				if not walkLeg(onGround(v), 14, 60, label .. " (safe way " .. i .. ")") then
 					-- refused at once = no way to this one point: go on to the next; anything else (hurt, too slow) ends the trip as before
-					if os.clock() - t1 > 4 or not myRoot() then return false end
+					if os.clock() - t1 > 4 or not myRoot() or (S.strongNear and S.strongNear()) then return false end
 					T("no way to road point " .. i .. " - on to the next")
 				end
 			end
@@ -722,6 +723,21 @@ local function fishStep()
 	if not st then S.state = "waiting for the fishing script" return end
 	S.state = "fishing: " .. st
 	if st == "idle" then
+		-- after a change of server at the water the arrival shield stays until the character moves, and every cast is refused
+		-- ("You can't do that while shielded", 2 minutes lost on 2026-12-23): jump, step towards the village and back
+		if ch:GetAttribute("SpawnShield") then
+			local h, p, _, C2 = ch:FindFirstChildOfClass("Humanoid"), r.Position, eng()
+			local dir = C2 and C2.HomePos and (C2.HomePos - p) * Vector3.new(1, 0, 1) or -r.CFrame.LookVector
+			S.state = "stepping out of the arrival shield"
+			T(S.state)
+			h.Jump = true
+			h:MoveTo(p + (dir.Magnitude > 1 and dir.Unit or Vector3.zAxis) * 8)
+			task.wait(1.5)
+			h:MoveTo(p)
+			task.wait(1.5)
+			if not ch:GetAttribute("SpawnShield") then refuseUntil, spotRefusals = 0, 0 end
+			return
+		end
 		if os.clock() < math.max(nextCast, refuseUntil) then return end
 		if not ensureSheathed() then T("could not sheathe the sword") nextCast = os.clock() + 3 return end
 		if spotRefusals >= 2 and spot then
@@ -1181,11 +1197,15 @@ S.runAway = runAway
 
 -- ───────── other players: from level 10 on they can kill us outside the towns (SafeArea / CombatConfig.PvP) ─────────
 -- Two deaths on 2026-12-21 looked like one: 250 HP gone in four seconds, no monster near, the bag taken at once.
+-- our own characters (LinkStart/names.json, by UserId) are never strangers: 7 of 17 changes of server in one night were a farm fleeing
+-- from another farm of ours whose karma was orange (2026-12-24)
+local OURS = {}
+pcall(function() for id in pairs(game:GetService("HttpService"):JSONDecode(readfile("LinkStart/names.json"))) do OURS[tostring(id)] = true end end)
 local function strangers(range, level)
 	local r, out = myRoot(), {}
 	if not r then return out end
 	for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
-		local c = p ~= lp and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+		local c = p ~= lp and not OURS[tostring(p.UserId)] and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 		if c then
 			local d, l, k = (c.Position - r.Position).Magnitude, tonumber(p:GetAttribute("Level")) or 1, p:GetAttribute("Karma")
 			if d < range and (l >= level or k == "red" or k == "orange") then out[#out + 1] = ("%s L%d %dst%s"):format(p.Name, l, d, k and k ~= "green" and " " .. tostring(k) or "") end
@@ -1263,6 +1283,18 @@ local function hop(why)
 end
 S.hop = hop
 local strangerSince
+-- the same question while walking (2026-12-23: two farms were killed on the road by levels 22 and 24, because only the main loop asked).
+-- false while a change of server is not possible anyway (just tried, or hit in the last 15 s), so that a walk is never cut for nothing
+S.strongNear = function()
+	if os.clock() < hopAt or floorNow() ~= 2 then return false end
+	local r, _, c = myRoot()
+	if not r or Vector3.new(r.Position.X, 0, r.Position.Z).Magnitude < 200 then return false end
+	local lh = c and c:GetAttribute("LastHurtAt")
+	if type(lh) == "number" and workspace:GetServerTimeNow() - lh < 15 then return false end
+	if #strangers(190, 16) == 0 then strangerSince = nil return false end
+	strangerSince = strangerSince or os.clock()
+	return os.clock() - strangerSince >= 1.5
+end
 local function mindPlayers()
 	if floorNow() ~= 2 then return false end
 	local r = myRoot()

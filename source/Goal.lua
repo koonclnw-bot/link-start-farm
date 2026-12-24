@@ -51,7 +51,7 @@ G.notes, G.note = notes, note
 -- light mode: no 3D picture and 20 frames a second while fishing (CPU 19 % -> 2.5 %).  LinkStart/light_off.txt switches it off.
 function G.light(on)
 	if on and (isfile("LinkStart/light_off.txt") or isfile("LinkStart/light_off_" .. lp.UserId .. ".txt")) then return end
-	pcall(setfpscap, on and 20 or 60)
+	pcall(setfpscap, 60) -- steady: with 20 the cap changed at every walk, and four windows froze for good while walking (2026-12-23, cause not proven)
 	pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not on) end)
 	-- without the 3D picture the window is glaring white: a calm dark sheet behind our own windows instead (the game's HUD is hidden with it)
 	pcall(function()
@@ -632,7 +632,7 @@ local function step()
 	local m, c = M(), C()
 	if not (m and c and root()) then return end
 	G.mark("start")
-	if not G.capped and not (getgenv().LSA_M and getgenv().LSA_M.travelGoal) then G.capped = true pcall(setfpscap, game.PlaceId == FLOOR1 and 45 or G.lightOn and not G.lightWarm and 20 or 30) end -- fights need 60, more only heats the computer
+	if not G.capped and not (getgenv().LSA_M and getgenv().LSA_M.travelGoal) then G.capped = true pcall(setfpscap, G.lightOn and 60 or game.PlaceId == FLOOR1 and 45 or 30) end -- fights need 60, more only heats the computer
 	spendStats()
 	-- a beginner with 3 lives loses only some Col by dying: finish the fight instead of running off at half health while the monster heals
 	-- (level 11: 8 kills in 20 minutes, 8 retreats).  From 10,000 Col on, or without that protection, careful again.
@@ -704,7 +704,7 @@ local function step()
 		end
 		if F and (F.caught or 0) >= 1 then
 			G.mark("firstfish")
-			if G.lightWarm then G.lightWarm = nil if G.lightOn then pcall(setfpscap, 20) end end
+			G.lightWarm = nil
 		end
 		return
 	elseif game.PlaceId ~= FLOOR1 then
